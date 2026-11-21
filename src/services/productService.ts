@@ -9,6 +9,7 @@ import type {
   GeoPreferenceType,
   BudgetRangeType,
 } from '../types';
+import { expiracaoDoAnuncio } from './planoAnuncios';
 
 export type { ProcuraPublica };
 
@@ -75,7 +76,10 @@ export const toProcuraPublica = (
     estado: item.locationState,
     estadoAlcance: item.geoPreference === 'so_estado' ? 'so_estado' : 'brasil',
     criadaEm: item.createdAt || new Date().toISOString(),
-    expiracao: item.expiresAt || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    // A validade é DERIVADA da data de criação do anúncio (persistida
+    // no banco) — não de "hoje". Calcular a partir de agora faria o
+    // prazo recomeçar a cada leitura.
+    expiracao: expiracaoDoAnuncio(item.createdAt)?.toISOString() ?? '',
     compradoresInteressados: calculateCompradoresInteressados(item, allListings)
   };
 };

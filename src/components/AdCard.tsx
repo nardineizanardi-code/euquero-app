@@ -10,6 +10,14 @@ import { MachineVideoPlayer } from './MachineVideoPlayer';
 import { formatVendendoEm } from '../utils/geoDistance';
 import { getOptimizedImageUrl } from '../utils/imageOptimizer';
 import { precoDoCard } from '../services/filtrosBusca';
+import {
+  // A validade do anúncio: a data REAL, lida do próprio anúncio. Antes
+  // era uma constante escrita à mão na tela (26 de outubro de 2026) — e ela
+  // passou do dia sem ninguém ver.
+  rotuloDeExpiracao,
+  FOTOS_PLAN_GRATIS,
+  DIAS_PLAN_GRATIS,
+} from '../services/planoAnuncios';
 
 interface AdCardProps {
   item: ListingItem;
@@ -276,14 +284,17 @@ export const AdCard: React.FC<AdCardProps> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap mb-1">
                 <span className="text-[10px] font-black uppercase text-amber-900 bg-amber-200 px-2 py-0.5 rounded-full">
-                  Plano Grátis (30 Dias)
+                  Plano Grátis ({DIAS_PLAN_GRATIS} Dias)
                 </span>
                 <span className="text-[11px] font-bold text-slate-700 font-mono">
-                  Expira em 30 dias - 26/10/2026
+                  {rotuloDeExpiracao({
+                    criadoEm: item.createdAt,
+                    expiracao: item.expiresAt,
+                  })}
                 </span>
               </div>
               <p className="text-xs text-slate-600 font-medium">
-                Até 4 fotos leves (800px WebP) · Sem vídeo verificado ativo.
+                Até {FOTOS_PLAN_GRATIS} fotos leves (800px WebP) · Sem vídeo verificado ativo.
               </p>
             </div>
 

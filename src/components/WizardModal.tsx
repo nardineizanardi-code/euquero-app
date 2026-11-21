@@ -33,6 +33,17 @@ import {
   // mini-1.2f: o texto que o Dono pediu para o caso sem produto.
   TEXTO_SEM_PRODUTO,
 } from '../services/filtrosBusca';
+import {
+  // As regras do plano do anúncio: o NÚMERO de fotos e a DATA de
+  // validade saem daqui. O texto da tela e a validação do código leem
+  // o MESMO lugar — assim eles não podem se contradizer.
+  limiteDeFotos,
+  dataDeExpiracaoBr,
+  textoDeExpiracao,
+  mensagemDeCompartilhamento,
+  FOTOS_PLAN_GRATIS,
+  DIAS_PLAN_GRATIS,
+} from '../services/planoAnuncios';
 
 export type FrotaCategoryType = 'linha_amarela' | 'agricola' | 'caminhao' | 'implementos';
 
@@ -632,7 +643,7 @@ export const WizardModal: React.FC<WizardModalProps> = ({
   // GESTÃO DE FOTOS DO VENDEDOR (LIMITE 4 GRÁTIS / 12 PAGO COM COMPRESSÃO 800PX WEBP)
   // =========================================================================
   const handleAddPhoto = () => {
-    const maxPhotos = sellerPlan === 'gratis' ? 4 : 12;
+    const maxPhotos = limiteDeFotos(sellerPlan);
     if (sellerPhotos.length >= maxPhotos) {
       if (sellerPlan === 'gratis') {
         setShowPhotoLimitModal(true);
@@ -661,7 +672,7 @@ export const WizardModal: React.FC<WizardModalProps> = ({
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    const maxPhotos = sellerPlan === 'gratis' ? 4 : 12;
+    const maxPhotos = limiteDeFotos(sellerPlan);
     const filesToProcess = Array.from(files).slice(0, maxPhotos);
     const compressedPromises = filesToProcess.map((f) => compressImageToWebP(f));
     const newCompressedPhotos = await Promise.all(compressedPromises);
@@ -783,7 +794,11 @@ export const WizardModal: React.FC<WizardModalProps> = ({
       videoUrl: pago ? sellerVideoUrl : undefined,
       pago,
       geoPreference: sellerGeoPref,
-      expiresAt: '26/10/2026',
+      // A validade NÃO é um campo do anúncio: o banco não tem coluna
+      // de expiração. Ela é DERIVADA da data de criação + os dias do
+      // plano (ver `planoAnuncios.rotuloDeExpiracao`). Aqui fica só
+      // para o banco local do vendedor, que grava em localStorage.
+      expiresAt: dataDeExpiracaoBr(),
       timestamp: new Date().toISOString()
     };
 
@@ -829,7 +844,9 @@ export const WizardModal: React.FC<WizardModalProps> = ({
       locationState: sellerCity.includes('/') ? sellerCity.split('/')[1].trim() : 'SP',
       locationCity: sellerCity.includes('/') ? sellerCity.split('/')[0].trim() : sellerCity,
       description: `Disponível para venda: ${details.machineLabel}, ano ${details.anoStr}. Revisões em dia. ${
-        pago ? 'Vídeo verificado disponível para compradores.' : 'Fotos reais disponíveis (Expira em 30 dias - 26/10/2026).'
+        pago
+          ? 'Vídeo verificado disponível para compradores.'
+          : `Fotos reais disponíveis (${textoDeExpiracao()}).`
       }`,
       userName: sellerName,
       userPhone: sellerPhone,
@@ -838,7 +855,11 @@ export const WizardModal: React.FC<WizardModalProps> = ({
       videoUrl: pago ? sellerVideoUrl : undefined,
       hasVerifiedVideo: pago,
       cpf: sellerCpf,
-      expiresAt: '26/10/2026',
+      // A validade NÃO vai para o banco: `listings` não tem coluna de
+      // expiração, e inventar uma no cliente faria a data sumir na
+      // primeira recarga. Quem calcula a validade é a data de criação
+      // (`created_at`, gravada pelo servidor) + os dias do plano —
+      // ver `planoAnuncios.rotuloDeExpiracao`.
       geoPreference: sellerGeoPref,
       images: sellerPhotos
     } as any);
@@ -923,7 +944,7 @@ export const WizardModal: React.FC<WizardModalProps> = ({
                 Limite de Fotos Atingido
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
-                Seu anúncio grátis permite 4 fotos. Para até 12 fotos + vídeo verificado, libere por <strong>R$ 19,90</strong>.
+                Seu anúncio grátis permite {FOTOS_PLAN_GRATIS} fotos. Para até {limiteDeFotos('verificado')} fotos + vídeo verificado, libere por <strong>R$ 19,90</strong>.
               </p>
             </div>
             <div className="pt-2 flex flex-col gap-2">
@@ -942,7 +963,7 @@ export const WizardModal: React.FC<WizardModalProps> = ({
                 onClick={() => setShowPhotoLimitModal(false)}
                 className="w-full py-2.5 px-4 rounded-xl text-slate-500 hover:text-slate-800 font-bold text-xs cursor-pointer"
               >
-                Continuar com 4 fotos no Grátis
+                Continuar com {FOTOS_PLAN_GRATIS} fotos no Grátis
               </button>
             </div>
           </div>
@@ -1715,16 +1736,16 @@ Comprimento (opcional):
                           <Video className="w-4 h-4" />
                         </div>
                         <h4 className="text-sm sm:text-base font-black text-amber-950">
-                          LANÇAMENTO: Até 5 máquinas por CPF/CNPJ, 4 fotos por máquina, 30 dias grátis - Sem vídeo
+                          LANÇAMENTO: Até 5 máquinas por CPF/CNPJ, {FOTOS_PLAN_GRATIS} fotos por máquina, {DIAS_PLAN_GRATIS} dias grátis - Sem vídeo
                         </h4>
                       </div>
                       <span className="text-[11px] font-black text-amber-900 bg-amber-200 px-2.5 py-1 rounded-full uppercase shrink-0">
-                        Expira em 30 dias - 26/10/2026
+                        {textoDeExpiracao()}
                       </span>
                     </div>
 
                     <p className="text-xs text-amber-900 leading-relaxed font-medium">
-                      O vendedor tem direito a <strong>até 5 anúncios grátis por CPF/CNPJ</strong> com até 4 fotos leves (800px WebP) válidos por 30 dias. Para liberar o <strong>VÍDEO VERIFICADO EXCLUSIVO</strong>, basta adicionar a taxa única de R$ 19,90 por máquina.
+                      O vendedor tem direito a <strong>até 5 anúncios grátis por CPF/CNPJ</strong> com até {FOTOS_PLAN_GRATIS} fotos leves (800px WebP) válidos por {DIAS_PLAN_GRATIS} dias. Para liberar o <strong>VÍDEO VERIFICADO EXCLUSIVO</strong>, basta adicionar a taxa única de R$ 19,90 por máquina.
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
@@ -1737,9 +1758,9 @@ Comprimento (opcional):
                             : 'border-amber-200 bg-amber-100/60 text-slate-700 hover:bg-white'
                         }`}
                       >
-                        <span className="block font-black text-slate-900">Plano Grátis (30 Dias):</span>
+                        <span className="block font-black text-slate-900">Plano Grátis ({DIAS_PLAN_GRATIS} Dias):</span>
                         <span className="text-[11px] text-slate-600 block mt-0.5">
-                          Até 4 fotos (800px WebP) · Sem vídeo · Expira em 30 dias - 26/10/2026.
+                          Até {FOTOS_PLAN_GRATIS} fotos (800px WebP) · Sem vídeo · {textoDeExpiracao()}.
                         </span>
                       </button>
 
@@ -1754,7 +1775,7 @@ Comprimento (opcional):
                       >
                         <span className="block font-black text-[#FF6B00]">Adicionar Vídeo Verificado (R$ 19,90):</span>
                         <span className="text-[11px] text-slate-600 block mt-0.5">
-                          1 vídeo exclusivo por máquina + até 12 fotos + selo Vendedor Verificado + prioridade no EloMatch.
+                          1 vídeo exclusivo por máquina + até {limiteDeFotos('verificado')} fotos + selo Vendedor Verificado + prioridade no EloMatch.
                         </span>
                       </button>
                     </div>
@@ -2207,7 +2228,7 @@ Comprimento (opcional):
                           Você usou {cpfProductsCount}/5 produtos grátis neste CPF
                         </span>
                         <span className="font-mono font-bold bg-amber-200/90 text-amber-950 px-2 py-0.5 rounded text-[10px]">
-                          Expira em 30 dias - 26/10/2026
+                          {textoDeExpiracao()}
                         </span>
                       </div>
 
@@ -2229,11 +2250,13 @@ Comprimento (opcional):
                       <div className="flex items-center gap-1.5 font-bold text-slate-800">
                         <Camera className="w-4 h-4 text-slate-600" />
                         <span>
-                          Fotos: {sellerPhotos.length}/{sellerPlan === 'gratis' ? 4 : 12} fotos (Compressão 800px WebP para não pesar sistema)
+                          Fotos: {sellerPhotos.length}/{limiteDeFotos(sellerPlan)} fotos (Compressão 800px WebP para não pesar sistema)
                         </span>
                       </div>
                       <span className="text-[10px] text-slate-500">
-                        {sellerPlan === 'gratis' ? 'Máximo 4 fotos no Grátis' : 'Até 12 fotos no Verificado'}
+                        {sellerPlan === 'gratis'
+                          ? `Máximo ${FOTOS_PLAN_GRATIS} fotos no Grátis`
+                          : `Até ${limiteDeFotos(sellerPlan)} fotos no Verificado`}
                       </span>
                     </div>
 
@@ -2293,7 +2316,7 @@ Comprimento (opcional):
                     <div>
                       <div className="flex items-center justify-between flex-wrap gap-1.5 mb-1.5">
                         <label className="text-xs font-bold text-slate-200 block">
-                          Link do Vídeo YouTube (Opcional - deixe em branco para 4 fotos grátis)
+                          Link do Vídeo YouTube (Opcional - deixe em branco para {FOTOS_PLAN_GRATIS} fotos grátis)
                         </label>
                         {sellerVideoUrl.trim() ? (
                           <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 bg-amber-400/20 px-2 py-0.5 rounded-full border border-amber-400/30">
@@ -2321,13 +2344,13 @@ Comprimento (opcional):
                             setVideoDuplicateError('');
                           }
                         }}
-                        placeholder="https://youtu.be/... (Opcional - deixe em branco para 4 fotos grátis)"
+                        placeholder={`https://youtu.be/... (Opcional - deixe em branco para ${FOTOS_PLAN_GRATIS} fotos grátis)`}
                         className="w-full p-2.5 bg-slate-950 border border-slate-700 focus:border-[#FF6B00] rounded-xl text-xs sm:text-sm font-mono text-emerald-400 outline-none"
                       />
 
                       {/* Info explicativa */}
                       <p className="text-[11px] text-slate-400 mt-1.5 leading-tight">
-                        💡 <strong>Sem vídeo:</strong> Publicação direta e 100% grátis com 4 fotos. | <strong>Com vídeo:</strong> Desbloqueia até 12 fotos + selo verificado por taxa única de R$ 19,90.
+                        💡 <strong>Sem vídeo:</strong> Publicação direta e 100% grátis com {FOTOS_PLAN_GRATIS} fotos. | <strong>Com vídeo:</strong> Desbloqueia até {limiteDeFotos('verificado')} fotos + selo verificado por taxa única de R$ 19,90.
                       </p>
 
                       {/* TRAVA DE ERRO DE VÍDEO DUPLICADO NO MESMO CPF */}
@@ -2409,7 +2432,7 @@ Comprimento (opcional):
                           ? 'Continuar para Ativação com Vídeo (Taxa R$ 19,90)'
                           : cpfProductsCount >= 5
                           ? 'Limite de 5 Grátis Atingido (Mude CPF ou Ative Vídeo R$ 19,90)'
-                          : 'Publicar Anúncio Grátis (4 fotos · Sem taxa)'}
+                          : `Publicar Anúncio Grátis (${FOTOS_PLAN_GRATIS} fotos · Sem taxa)`}
                       </span>
                       <ArrowRight className="w-5 h-5 ml-1" />
                     </button>
@@ -2502,13 +2525,13 @@ Comprimento (opcional):
               <div className="p-4 rounded-2xl bg-orange-50 border-2 border-orange-300 flex items-center justify-between gap-4 shadow-sm">
                 <div>
                   <span className="text-[10px] font-black uppercase tracking-wider text-orange-800 bg-orange-200/80 px-2.5 py-0.5 rounded-md">
-                    Taxa única R$ 19,90 para vídeo verificado com 12 fotos + selo oficial
+                    Taxa única R$ 19,90 para vídeo verificado com {limiteDeFotos('verificado')} fotos + selo oficial
                   </span>
                   <div className="text-3xl font-black font-mono text-slate-900 mt-1">
                     R$ 19,90
                   </div>
                   <p className="text-xs text-slate-600 font-medium mt-0.5">
-                    Vídeo verificado exclusivo + até 12 fotos em alta definição + selo oficial de verificação para fechar negócios com segurança.
+                    Vídeo verificado exclusivo + até {limiteDeFotos('verificado')} fotos em alta definição + selo oficial de verificação para fechar negócios com segurança.
                   </p>
                 </div>
                 <div className="w-14 h-14 rounded-2xl bg-[#FF6B00] text-white flex items-center justify-center shrink-0 shadow-md">
@@ -2734,7 +2757,12 @@ Comprimento (opcional):
                     type="button"
                     onClick={() => {
                       const shareUrl = createdProductShareUrl || window.location.href;
-                      const msg = `Veja minha ${currentDetails.machineLabel} com 4 fotos e vídeo no EuQuero: ${shareUrl} - ${sellerName}`;
+                      const msg = mensagemDeCompartilhamento({
+                        maquina: currentDetails.machineLabel,
+                        fotos: sellerPhotos.length,
+                        url: shareUrl,
+                        vendedor: sellerName,
+                      });
                       try {
                         navigator.clipboard.writeText(msg);
                         setLinkCopied(true);
@@ -2751,7 +2779,12 @@ Comprimento (opcional):
                     type="button"
                     onClick={() => {
                       const shareUrl = createdProductShareUrl || window.location.href;
-                      const msg = `Veja minha ${currentDetails.machineLabel} com 4 fotos e vídeo no EuQuero: ${shareUrl} - ${sellerName}`;
+                      const msg = mensagemDeCompartilhamento({
+                        maquina: currentDetails.machineLabel,
+                        fotos: sellerPhotos.length,
+                        url: shareUrl,
+                        vendedor: sellerName,
+                      });
                       window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
                     }}
                     className="flex-1 py-2.5 px-3 rounded-xl bg-[#00875A] hover:bg-emerald-700 text-white text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md"

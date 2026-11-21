@@ -11,6 +11,7 @@ import {
   getShareableInviteUrl 
 } from '../utils/productLinks';
 import { precoDoCard } from '../services/filtrosBusca';
+import { mensagemDeCompartilhamento } from '../services/planoAnuncios';
 
 interface AntiBloqueioWhatsAppModalProps {
   isOpen: boolean;
@@ -52,7 +53,13 @@ export const AntiBloqueioWhatsAppModal: React.FC<AntiBloqueioWhatsAppModalProps>
   const machineCityState = currentMachine.locationState 
     ? `${currentMachine.locationCity}/${currentMachine.locationState}`
     : currentMachine.locationCity || 'Joinville/SC';
-  const machineShareMessage = `Veja minha ${currentMachine.title} com 4 fotos e vídeo no EuQuero: ${displayMachineLink} - VENDENDO EM: ${machineCityState} - ${sellerName}`;
+  const machineShareMessage = mensagemDeCompartilhamento({
+    maquina: currentMachine.title,
+    fotos: currentMachine.images?.length,
+    url: displayMachineLink,
+    vendendoEm: machineCityState,
+    vendedor: sellerName,
+  });
 
   // Link e Mensagem solicitada para Botão 2:
   // "Entra no EuQuero, app de máquinas pesadas: [link convite] - Tem minha máquina e mais 500 máquinas! HOJE: 501 COMPRADORES ATIVOS"

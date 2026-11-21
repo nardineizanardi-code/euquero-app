@@ -145,6 +145,12 @@ export interface ListingItem {
   videoUrl?: string;
   tour360Url?: string;
   cpf?: string;
+  /**
+   * ATENÇÃO: este campo NÃO é persistido. A tabela `listings` não tem
+   * coluna de expiração, e o payload de gravação não manda este campo.
+   * A validade do anúncio é DERIVADA de `createdAt` + os dias do plano
+   * (ver `services/planoAnuncios.rotuloDeExpiracao`).
+   */
   expiresAt?: string;
   hasVerifiedVideo?: boolean;
   geoPreference?: GeoPreferenceType;

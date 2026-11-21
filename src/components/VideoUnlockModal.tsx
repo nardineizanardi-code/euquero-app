@@ -4,6 +4,7 @@ import {
   ShieldCheck, Video, Play, MessageSquare, AlertCircle
 } from 'lucide-react';
 import { mascararTelefone } from '../utils/productLinks';
+import { FOTOS_PLAN_GRATIS } from '../services/planoAnuncios';
 
 interface VideoUnlockModalProps {
   isOpen: boolean;
@@ -359,7 +360,7 @@ export const VideoUnlockModal: React.FC<VideoUnlockModalProps> = ({
             <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-white space-y-3">
               <div>
                 <label className="text-xs font-bold text-slate-300 block mb-1">
-                  Link do Vídeo YouTube (Opcional - deixe em branco para 4 fotos grátis)
+                  Link do Vídeo YouTube (Opcional - deixe em branco para {FOTOS_PLAN_GRATIS} fotos grátis)
                 </label>
                 <input
                   type="text"
@@ -369,7 +370,7 @@ export const VideoUnlockModal: React.FC<VideoUnlockModalProps> = ({
                     setInputVideoUrl(e.target.value);
                     validateVideoUrl(e.target.value);
                   }}
-                  placeholder="https://youtu.be/... (Opcional - deixe em branco para 4 fotos grátis)"
+                  placeholder={`https://youtu.be/... (Opcional - deixe em branco para ${FOTOS_PLAN_GRATIS} fotos grátis)`}
                   className="w-full p-2.5 bg-slate-950 border border-slate-700 focus:border-[#FF6B00] rounded-xl text-xs sm:text-sm font-mono text-emerald-400 outline-none"
                 />
 
