@@ -1261,18 +1261,44 @@ export default function App() {
 
   // Open Wizard
   const handleOpenWizard = (intent: 'buy' | 'sell') => {
+    // ─────────────────────────────────────────────────────────────
+    // O VENDEDOR entra com conta.
+    //
+    // O anúncio vai para o banco e o DONO dele sai do token — sem
+    // sessão, a gravação não acontece. Pedir o login DEPOIS (quando
+    // o formulário já está cheio) é tarde: a pessoa descobre que não
+    // salvou depois de fazer tudo.
+    //
+    // O COMPRADOR continua sem login: a ficha de busca abre, a
+    // pessoa vê os anúncios. O login dela é pedido no contato.
+    // ─────────────────────────────────────────────────────────────
+    if (intent === 'sell' && !sessao) {
+      setMotivoDoAuth('Faça login para anunciar sua máquina');
+      setAuthAberto(true);
+      return;
+    }
     setWizardIntent(intent);
     setIsWizardOpen(true);
   };
 
-  const handleTenhoEssaMaquina = (buyerItem: ListingItem) => {
+  const handleTenhoEssaMaquina = (_buyerItem: ListingItem) => {
     setSelectedItemForDetail(null);
-    setWizardIntent('sell');
-    setIsWizardOpen(true);
+    // Passa pelo MESMO portão de login do resto da venda: o
+    // formulário do vendedor só aparece depois do login.
+    handleOpenWizard('sell');
   };
 
   // Create Listing
-  const handleCreateListing = (newListingData: Omit<ListingItem, 'id' | 'createdAt' | 'status'>) => {
+  //
+  // O caminho do VENDEDOR é ASSÍNCRONO e ESPERA o banco: a tela de
+  // sucesso só aparece depois que o registro foi confirmado. Antes
+  // isto, o app mostrava "publicado" para um anúncio que às vezes
+  // nem tinha sido gravado — e abria, por cima, a tela de busca
+  // vazia do COMPRADOR, que não tem nada a ver com quem acabou de
+  // publicar.
+  const handleCreateListing = async (
+    newListingData: Omit<ListingItem, 'id' | 'createdAt' | 'status'>
+  ): Promise<{ ok: boolean; mensagem?: string }> => {
     const rawId = (newListingData as any).id;
     const finalPhotos = (newListingData.images && newListingData.images.length > 0)
       ? newListingData.images
@@ -1300,104 +1326,141 @@ export default function App() {
       return updated;
     });
 
+    /**
+     * Desfaz o espelho local: some com o anúncio e reescreve o
+     * localStorage. É o que acontece quando o banco recusa — um
+     * anúncio que não foi gravado não pode ficar pela metade na
+     * lista.
+     */
+    const desfazerEspelho = () => {
+      setListings((prev) => {
+        const semEsse = prev.filter((it) => it.id !== newItem.id);
+        try {
+          localStorage.setItem('euquero_listings_v8', JSON.stringify(semEsse));
+        } catch (e) {}
+        return semEsse;
+      });
+    };
+
     // ══════════════════════════════════════════════════════════════
-    // SALVAR NO BANCO
-    //
-    // A gravação local acima acontece SEMPRE e primeiro: é o que
-    // sustenta o app sem backend e o que mantém o fluxo de WhatsApp
-    // intacto — o anúncio já existe na tela e no link compartilhável
-    // antes de qualquer rede.
-    //
-    // Com sessão e com backend configurado, o anúncio vai também para
-    // o banco. Quando o banco devolve o registro, o id local é
-    // TROCADO pelo id do banco: são o mesmo anúncio, e dois ids
-    // fariam o mesmo anúncio aparecer duas vezes no feed.
-    //
-    // Sem sessão, o anúncio fica só local. Não é erro — é o
-    // comportamento de quem ainda não criou conta, e o app continua
-    // funcionando por completo.
+    // SALVAR NO BANCO — E ESPERAR A CONFIRMAÇÃO
     // ══════════════════════════════════════════════════════════════
-    if (sessao && backend.configurado) {
-      void backend
-        .salvar(newItem)
-        .then((salvo) => {
-          setListings((prev) => {
-            const trocado = prev.map((it) => (it.id === newItem.id ? salvo : it));
-            try {
-              localStorage.setItem('euquero_listings_v8', JSON.stringify(trocado));
-            } catch (e) {}
-            return trocado;
-          });
-        })
-        .catch(() => {
-          /* o anúncio segue local; o erro fica visível em `backend.erro` */
-        });
+    //
+    // A gravação local acima acontece SEMPRE e primeiro: é o que dá
+    // retorno visual enquanto o banco responde.
+    //
+    // Sem sessão, o anúncio não tem dono — o owner_id sai do token —
+    // então nem é tentado. Sem backend, não há onde gravar. Nos dois
+    // casos o app DIZ isso e devolve ok:false: quem chama não abre a
+    // tela de sucesso.
+    if (!sessao) {
+      desfazerEspelho();
+      return { ok: false, mensagem: 'Faça login para anunciar sua máquina' };
     }
-
-    // Se for novo pedido de compra no QUERO COMPRAR (Grátis), atualiza pedidosReais para o contador 501+
-    if (newListingData.intent === 'buy') {
-      const novoPedidoReal = {
-        id: `pedido-${Date.now()}`,
-        nome: newListingData.userName,
-        whatsapp: newListingData.userPhone,
-        cidade: `${newListingData.locationCity}/${newListingData.locationState}`,
-        maquina: newListingData.title,
-        orcamento: newListingData.price,
-        createdAt: new Date().toISOString()
+    if (!backend.configurado) {
+      desfazerEspelho();
+      return {
+        ok: false,
+        mensagem: 'não há backend configurado; contate o suporte',
       };
-      setPedidosReais((prev) => [novoPedidoReal, ...prev]);
     }
 
-    // Se for novo anúncio de vendedor em QUERO VENDER, atualiza vendedoresCadastrados (+1 no contador)
-    if (newListingData.intent === 'sell') {
-      const novoVendedor = {
-        id: newItem.id,
-        nome: newListingData.userName,
-        cidade: `${newListingData.locationCity}/${newListingData.locationState}`,
-        maquina: newListingData.title,
-        preco: newListingData.price,
-        createdAt: new Date().toISOString()
-      };
-      setVendedoresCadastrados((prev) => [novoVendedor, ...prev]);
-    }
-
-    // Atualiza estado reativo do comprador para exibir o EloMatch
     try {
-      const data = localStorage.getItem('comprador_dados');
-      if (data) {
-        setCompradorSalvo(JSON.parse(data));
+      // O banco devolve o anúncio com o ID DELE (o do servidor).
+      const salvo = await backend.salvar(newItem);
+      setListings((prev) => {
+        const trocado = prev.map((it) => (it.id === newItem.id ? salvo : it));
+        try {
+          localStorage.setItem('euquero_listings_v8', JSON.stringify(trocado));
+        } catch (e) {}
+        return trocado;
+      });
+
+
+      // Se for novo pedido de compra no QUERO COMPRAR (Grátis), atualiza pedidosReais para o contador 501+
+      if (newListingData.intent === 'buy') {
+        const novoPedidoReal = {
+          id: `pedido-${Date.now()}`,
+          nome: newListingData.userName,
+          whatsapp: newListingData.userPhone,
+          cidade: `${newListingData.locationCity}/${newListingData.locationState}`,
+          maquina: newListingData.title,
+          orcamento: newListingData.price,
+          createdAt: new Date().toISOString()
+        };
+        setPedidosReais((prev) => [novoPedidoReal, ...prev]);
       }
-    } catch (e) {}
 
-    // SISTEMA ELO - NOTIFICAÇÕES OFICIAIS AUTOMÁTICAS:
-    if (newMatches.length > 0) {
-      const topMatch = newMatches[0];
-      const isBuyerCreating = newItem.intent === 'buy';
-      const sellerItem = isBuyerCreating ? topMatch.sellerListing : newItem;
-      const buyerItem = isBuyerCreating ? newItem : topMatch.buyerDemand;
-      const targetCounterpart = isBuyerCreating ? topMatch.sellerListing : topMatch.buyerDemand;
+      // Se for novo anúncio de vendedor em QUERO VENDER, atualiza vendedoresCadastrados (+1 no contador)
+      if (newListingData.intent === 'sell') {
+        const novoVendedor = {
+          id: newItem.id,
+          nome: newListingData.userName,
+          cidade: `${newListingData.locationCity}/${newListingData.locationState}`,
+          maquina: newListingData.title,
+          preco: newListingData.price,
+          createdAt: new Date().toISOString()
+        };
+        setVendedoresCadastrados((prev) => [novoVendedor, ...prev]);
+      }
 
-      const productLink = generateDisplayProductLink(sellerItem);
-      
-      const newAlert: PushAlert = {
-        id: `alert-${Date.now()}`,
-        title: isBuyerCreating ? '🔥 Achamos!' : '💰 Tem Comprador!',
-        body: isBuyerCreating
-          ? `${sellerItem.title} em ${sellerItem.locationCity} por ${precoDoCard(sellerItem.price, { sufixo: 'R$ ' })} - Ver 4 fotos e vídeo: ${productLink}`
-          : `Nardinei, tem comprador para sua ${sellerItem.title}! ${buyerItem.userName} quer em ${buyerItem.locationCity} - Chamar no chat`,
-        targetItem: targetCounterpart,
-        timestamp: 'Agora'
-      };
+      // Atualiza estado reativo do comprador para exibir o EloMatch
+      try {
+        const data = localStorage.getItem('comprador_dados');
+        if (data) {
+          setCompradorSalvo(JSON.parse(data));
+        }
+      } catch (e) {}
 
-      setTimeout(() => {
-        setActivePushAlert(newAlert);
-        setAlertsHistory((prev) => [newAlert, ...prev]);
-      }, 1000);
-    } else {
-      setBuscaSemResultado(true);
+      // SISTEMA ELO - NOTIFICAÇÕES OFICIAIS AUTOMÁTICAS:
+      if (newMatches.length > 0) {
+        const topMatch = newMatches[0];
+        const isBuyerCreating = newItem.intent === 'buy';
+        const sellerItem = isBuyerCreating ? topMatch.sellerListing : newItem;
+        const buyerItem = isBuyerCreating ? newItem : topMatch.buyerDemand;
+        const targetCounterpart = isBuyerCreating ? topMatch.sellerListing : topMatch.buyerDemand;
+
+        const productLink = generateDisplayProductLink(sellerItem);
+
+        const newAlert: PushAlert = {
+          id: `alert-${Date.now()}`,
+          title: isBuyerCreating ? '🔥 Achamos!' : '💰 Tem Comprador!',
+          body: isBuyerCreating
+            ? `${sellerItem.title} em ${sellerItem.locationCity} por ${precoDoCard(sellerItem.price, { sufixo: 'R$ ' })} - Ver 4 fotos e vídeo: ${productLink}`
+            : `Nardinei, tem comprador para sua ${sellerItem.title}! ${buyerItem.userName} quer em ${buyerItem.locationCity} - Chamar no chat`,
+          targetItem: targetCounterpart,
+          timestamp: 'Agora'
+        };
+
+        setTimeout(() => {
+          setActivePushAlert(newAlert);
+          setAlertsHistory((prev) => [newAlert, ...prev]);
+        }, 1000);
+      } else if (newListingData.intent === 'buy') {
+        // ─────────────────────────────────────────────────────────
+        // O ESTADO VAZIO DA BUSCA É DO COMPRADOR.
+        //
+        // Quem não achou compatível é a pessoa que PROCURA. Um
+        // anúncio à venda NUNCA abre essa tela: quem acabou de
+        // publicar é o vendedor, e a tela de "nenhuma máquina
+        // compatível" é de quem está procurando.
+        //
+        // A condição é explícita (e fecha o caminho): se um dia um
+        // anúncio de compra entrar por aqui, o estado vazio ainda
+        // é o certo — e só ele.
+        // ─────────────────────────────────────────────────────────
+        setBuscaSemResultado(true);
+      }
+
+      return { ok: true };
+    } catch (e) {
+      // Falhou. O espelho local é desfeito e o motivo REAL vai para a
+      // tela — nada de sucesso de mentira.
+      desfazerEspelho();
+      const mensagem =
+        e instanceof Error ? e.message : 'Erro ao salvar o anúncio. Tente de novo.';
+      return { ok: false, mensagem };
     }
-
-    return newMatches;
   };
 
   // mini-1.1: caminho ASSÍNCRONO do COMPRADOR — espera o Supabase

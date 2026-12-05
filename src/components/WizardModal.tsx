@@ -69,12 +69,27 @@ export interface ResultadoSalvarBusca {
   quantidade?: number;
 }
 
+/**
+ * O que o App.tsx devolve ao gravar um ANUNCIO do vendedor.
+ *  - ok: true  -> o banco confirmou; a tela de sucesso pode abrir.
+ *  - ok: false -> erro; o vendedor fica no formulario e le a
+ *                 mensagem (o motivo real, nao uma frase generica).
+ */
+export interface ResultadoSalvarAnuncio {
+  ok: boolean;
+  mensagem?: string;
+}
+
 interface WizardModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialIntent: IntentType;
-  /** Caminho do VENDEDOR. Síncrono, retorna os matches locais. */
-  onSubmitListing: (item: Omit<ListingItem, 'id' | 'createdAt' | 'status'>) => MatchResult[];
+  /**
+   * Caminho do VENDEDOR. E Promise porque a publicacao precisa
+   * AGUARDAR a confirmacao do banco: a tela de sucesso so abre
+   * depois que o registro foi gravado (ou o erro real aparece).
+   */
+  onSubmitListing: (item: Omit<ListingItem, 'id' | 'createdAt' | 'status'>) => Promise<ResultadoSalvarAnuncio>;
   /**
    * Caminho do COMPRADOR (mini-1.1). É Promise porque a ficha
    * precisa AGUARDAR a confirmação do Supabase antes de fechar.
@@ -292,6 +307,13 @@ export const WizardModal: React.FC<WizardModalProps> = ({
   const [submitBuyerError, setSubmitBuyerError] = useState<string>('');
   // ref para evitar clique duplo antes do loading ser pintado
   const submitBuyerEmCurso = useRef<boolean>(false);
+  // Estado de submit do VENDEDOR: a publicacao so e sucesso
+  // depois que o banco confirma. Enquanto isso, o botao fica
+  // carregando e, se falhar, o motivo real aparece no formulario.
+  const [submitSellerLoading, setSubmitSellerLoading] = useState<boolean>(false);
+  const [submitSellerError, setSubmitSellerError] = useState<string>('');
+  // ref para evitar clique duplo antes do loading ser pintado
+  const submitSellerEmCurso = useRef<boolean>(false);
   const [sellerGeoPref, setSellerGeoPref] = useState<'so_estado' | 'brasil_todo'>('so_estado');
 
   // =========================================================================
@@ -694,7 +716,7 @@ export const WizardModal: React.FC<WizardModalProps> = ({
   // =========================================================================
   // SUBMISSÃO DO VENDEDOR (QUERO VENDER -> CHECKOUT R$ 19,90)
   // =========================================================================
-  const handleSellerToCheckout = (e: React.FormEvent) => {
+  const handleSellerToCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const hasVideo = !!sellerVideoUrl.trim();
@@ -725,20 +747,94 @@ export const WizardModal: React.FC<WizardModalProps> = ({
     // Se usuário enviar só 4 fotos e NENHUM vídeo = salvar como plano GRÁTIS, publicar direto, sem cobrar.
     // Se usuário enviar 1 vídeo = aí sim mostrar tela "Taxa única R$ 19,90 para vídeo verificado com 12 fotos + selo oficial" e só publicar após pagar.
     if (!hasVideo) {
-      finalizeSellerListing(false);
-      setSellerStep(3); // Publica direto e vai pra tela de sucesso sem cobrar
+      // Publica direto, sem cobrar — mas a tela de sucesso so abre
+      // DEPOIS que o banco confirmar (ver publicarAnuncio).
+      await publicarAnuncio(false);
     } else {
       setSellerPlan('verificado');
       setSellerStep(2); // Tela do Checkout R$ 19,90
     }
   };
 
-  const finalizeSellerListing = (pago: boolean) => {
+  const finalizeSellerListing = async (pago: boolean): Promise<boolean> => {
     const details = getCategoryDetails();
     const parsedValor = parseFloat(sellerPrice.replace(/[^0-9]/g, '')) || 520000;
     const cleanCpf = (sellerCpf || '').replace(/\D/g, '') || 'default';
     const vidId = extractYouTubeId(sellerVideoUrl);
 
+    const vendedorObj = {
+      nome: sellerName,
+      whatsapp: sellerPhone,
+      cpf: sellerCpf,
+      cidade: sellerCity,
+      categoria: details.catName,
+      categoriaId: selectedCategory,
+      maquina: details.machineLabel,
+      ano: details.anoStr,
+      especificacoes: details.detalheStr,
+      valor: parsedValor,
+      videoUrl: pago ? sellerVideoUrl : undefined,
+      pago,
+      geoPreference: sellerGeoPref,
+      // A validade NÃO é um campo do anúncio: o banco não tem coluna
+      // de expiração. Ela é DERIVADA da data de criação + os dias do
+      // plano (ver `planoAnuncios.rotuloDeExpiracao`). Aqui fica só
+      // para o banco local do vendedor, que grava em localStorage.
+      expiresAt: dataDeExpiracaoBr(),
+      timestamp: new Date().toISOString()
+    };
+
+    const uniqueId = `sell-${Date.now()}`;
+    const displayLink = `www.euquero.app.br/produto/${uniqueId}-${slugify(details.machineLabel)}-${slugify(sellerCity)}`;
+    const shareableUrl = `${window.location.origin}/?produto=${uniqueId}`;
+    // -------------------------------------------------------------
+    // O BANCO PRIMEIRO. O App.tsx grava e ESPERA a resposta.
+    // Se recusar, a pessoa nao gasta uma vaga de anuncio, nao fica
+    // com metade do cadastro gravado e NAO ve a tela de sucesso:
+    // ve o motivo real da falha.
+    // -------------------------------------------------------------
+    const resultado = await onSubmitListing({
+      id: uniqueId,
+      intent: 'sell',
+      title: `Vendo ${details.machineLabel} (${sellerCity})`,
+      category: selectedCategory || 'linha_amarela',
+      subcategoryType: details.machineLabel.split(' ')[0] || 'Máquina',
+      condition: 'usado',
+      brand: details.brand,
+      model: details.model,
+      year: parseInt(details.anoStr) || 2019,
+      price: parsedValor,
+      priceNegotiable: true,
+      locationState: sellerCity.includes('/') ? sellerCity.split('/')[1].trim() : 'SP',
+      locationCity: sellerCity.includes('/') ? sellerCity.split('/')[0].trim() : sellerCity,
+      description: `Disponível para venda: ${details.machineLabel}, ano ${details.anoStr}. Revisões em dia. ${
+        pago
+          ? 'Vídeo verificado disponível para compradores.'
+          : `Fotos reais disponíveis (${textoDeExpiracao()}).`
+      }`,
+      userName: sellerName,
+      userPhone: sellerPhone,
+      urgency: 'imediata',
+      badge: pago ? 'premium' : undefined,
+      videoUrl: pago ? sellerVideoUrl : undefined,
+      hasVerifiedVideo: pago,
+      cpf: sellerCpf,
+      // A validade NÃO vai para o banco: `listings` não tem coluna de
+      // expiração, e inventar uma no cliente faria a data sumir na
+      // primeira recarga. Quem calcula a validade é a data de criação
+      // (`created_at`, gravada pelo servidor) + os dias do plano —
+      // ver `planoAnuncios.rotuloDeExpiracao`.
+      geoPreference: sellerGeoPref,
+      images: sellerPhotos
+    } as any);
+    if (!resultado || !resultado.ok) {
+      setSubmitSellerError(
+        resultado && resultado.mensagem
+          ? 'Não foi possível publicar o anúncio: ' + resultado.mensagem
+          : 'Não foi possível publicar o anúncio. Tente de novo.'
+      );
+      return false;
+    }
     // Salva link de vídeo exclusivo usado por este CPF no localStorage
     if (pago && vidId) {
       // 1. Salva em videosUsadosPorCPF oficial
@@ -780,31 +876,6 @@ export const WizardModal: React.FC<WizardModalProps> = ({
       setCpfProductsCount(counts[cleanCpf]);
     } catch (err) {}
 
-    const vendedorObj = {
-      nome: sellerName,
-      whatsapp: sellerPhone,
-      cpf: sellerCpf,
-      cidade: sellerCity,
-      categoria: details.catName,
-      categoriaId: selectedCategory,
-      maquina: details.machineLabel,
-      ano: details.anoStr,
-      especificacoes: details.detalheStr,
-      valor: parsedValor,
-      videoUrl: pago ? sellerVideoUrl : undefined,
-      pago,
-      geoPreference: sellerGeoPref,
-      // A validade NÃO é um campo do anúncio: o banco não tem coluna
-      // de expiração. Ela é DERIVADA da data de criação + os dias do
-      // plano (ver `planoAnuncios.rotuloDeExpiracao`). Aqui fica só
-      // para o banco local do vendedor, que grava em localStorage.
-      expiresAt: dataDeExpiracaoBr(),
-      timestamp: new Date().toISOString()
-    };
-
-    const uniqueId = `sell-${Date.now()}`;
-    const displayLink = `www.euquero.app.br/produto/${uniqueId}-${slugify(details.machineLabel)}-${slugify(sellerCity)}`;
-    const shareableUrl = `${window.location.origin}/?produto=${uniqueId}`;
     setCreatedProductLink(displayLink);
     setCreatedProductShareUrl(shareableUrl);
     setCreatedProductTitle(details.machineLabel);
@@ -829,40 +900,30 @@ export const WizardModal: React.FC<WizardModalProps> = ({
       localStorage.setItem('euquero_banco_vendedores', JSON.stringify(listVend));
     } catch (err) {}
 
-    onSubmitListing({
-      id: uniqueId,
-      intent: 'sell',
-      title: `Vendo ${details.machineLabel} (${sellerCity})`,
-      category: selectedCategory || 'linha_amarela',
-      subcategoryType: details.machineLabel.split(' ')[0] || 'Máquina',
-      condition: 'usado',
-      brand: details.brand,
-      model: details.model,
-      year: parseInt(details.anoStr) || 2019,
-      price: parsedValor,
-      priceNegotiable: true,
-      locationState: sellerCity.includes('/') ? sellerCity.split('/')[1].trim() : 'SP',
-      locationCity: sellerCity.includes('/') ? sellerCity.split('/')[0].trim() : sellerCity,
-      description: `Disponível para venda: ${details.machineLabel}, ano ${details.anoStr}. Revisões em dia. ${
-        pago
-          ? 'Vídeo verificado disponível para compradores.'
-          : `Fotos reais disponíveis (${textoDeExpiracao()}).`
-      }`,
-      userName: sellerName,
-      userPhone: sellerPhone,
-      urgency: 'imediata',
-      badge: pago ? 'premium' : undefined,
-      videoUrl: pago ? sellerVideoUrl : undefined,
-      hasVerifiedVideo: pago,
-      cpf: sellerCpf,
-      // A validade NÃO vai para o banco: `listings` não tem coluna de
-      // expiração, e inventar uma no cliente faria a data sumir na
-      // primeira recarga. Quem calcula a validade é a data de criação
-      // (`created_at`, gravada pelo servidor) + os dias do plano —
-      // ver `planoAnuncios.rotuloDeExpiracao`.
-      geoPreference: sellerGeoPref,
-      images: sellerPhotos
-    } as any);
+    return true;
+  };
+
+  /**
+   * UNICO lugar que abre a tela de sucesso do vendedor.
+   *
+   * A tela de sucesso (sellerStep 3) so e mostrada depois que o
+   * banco confirmou a gravacao. Se falhar, o vendedor continua no
+   * formulario (ou no checkout) e le o motivo real.
+   */
+  const publicarAnuncio = async (pago: boolean): Promise<boolean> => {
+    if (submitSellerEmCurso.current) return false;
+    submitSellerEmCurso.current = true;
+    setSubmitSellerLoading(true);
+    setSubmitSellerError('');
+    try {
+      const publicado = await finalizeSellerListing(pago);
+      if (!publicado) return false;
+      setSellerStep(3);
+      return true;
+    } finally {
+      setSubmitSellerLoading(false);
+      submitSellerEmCurso.current = false;
+    }
   };
 
   // =========================================================================
@@ -889,11 +950,11 @@ export const WizardModal: React.FC<WizardModalProps> = ({
           localStorage.setItem('video_pago_cat320d', 'true');
           localStorage.setItem('euquero_user_premium', 'true');
         } catch (e) {}
-        setTimeout(() => {
-          finalizeSellerListing(true);
+        setTimeout(async () => {
+          // A tela de sucesso so abre depois que o banco confirma.
+          await publicarAnuncio(true);
           setIsProcessingPayment(false);
           setPaymentToast('');
-          setSellerStep(3);
         }, 1000);
       }
     }, 1000);
@@ -910,11 +971,11 @@ export const WizardModal: React.FC<WizardModalProps> = ({
         localStorage.setItem('video_pago_cat320d', 'true');
         localStorage.setItem('euquero_user_premium', 'true');
       } catch (e) {}
-      setTimeout(() => {
-        finalizeSellerListing(true);
+      setTimeout(async () => {
+        // A tela de sucesso so abre depois que o banco confirma.
+        await publicarAnuncio(true);
         setIsProcessingPayment(false);
         setPaymentToast('');
-        setSellerStep(3);
       }, 1000);
     }, 2000);
   };
@@ -2416,25 +2477,51 @@ Comprimento (opcional):
                     )}
                   </div>
 
+                  {/* ERRO DE PUBLICACAO: o anuncio NAO foi gravado */}
+                  {submitSellerError && (
+                    <div
+                      role="alert"
+                      className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold flex items-start gap-2"
+                    >
+                      <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                      <div>
+                        <div>{submitSellerError}</div>
+                        <div className="text-[10px] font-medium text-red-700 mt-1">
+                          Nada foi publicado. Você pode tentar de novo sem perder o que já preencheu.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Botão de Avanço do Vendedor */}
                   <div className="pt-2">
                     <button
                       type="submit"
-                      disabled={!sellerVideoUrl.trim() && cpfProductsCount >= 5}
+                      aria-busy={submitSellerLoading}
+                      disabled={submitSellerLoading || (!sellerVideoUrl.trim() && cpfProductsCount >= 5)}
                       className={`w-full py-4 px-6 rounded-2xl active:scale-[0.98] text-white font-black text-sm sm:text-base shadow-xl flex items-center justify-center gap-2.5 transition-all ${
-                        !sellerVideoUrl.trim() && cpfProductsCount >= 5
+                        submitSellerLoading || (!sellerVideoUrl.trim() && cpfProductsCount >= 5)
                           ? 'bg-slate-400 cursor-not-allowed opacity-75'
                           : 'bg-gradient-to-r from-[#FF6B00] to-amber-500 hover:from-orange-600 hover:to-amber-600 shadow-orange-500/25 cursor-pointer'
                       }`}
                     >
-                      <span>
-                        {sellerVideoUrl.trim()
-                          ? 'Continuar para Ativação com Vídeo (Taxa R$ 19,90)'
-                          : cpfProductsCount >= 5
-                          ? 'Limite de 5 Grátis Atingido (Mude CPF ou Ative Vídeo R$ 19,90)'
-                          : `Publicar Anúncio Grátis (${FOTOS_PLAN_GRATIS} fotos · Sem taxa)`}
-                      </span>
-                      <ArrowRight className="w-5 h-5 ml-1" />
+                      {submitSellerLoading ? (
+                        <span className="flex items-center gap-2">
+                          <span className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                          <span>Publicando…</span>
+                        </span>
+                      ) : (
+                        <span>
+                          {sellerVideoUrl.trim()
+                            ? 'Continuar para Ativação com Vídeo (Taxa R$ 19,90)'
+                            : cpfProductsCount >= 5
+                            ? 'Limite de 5 Grátis Atingido (Mude CPF ou Ative Vídeo R$ 19,90)'
+                            : `Publicar Anúncio Grátis (${FOTOS_PLAN_GRATIS} fotos · Sem taxa)`}
+                        </span>
+                      )}
+                      {!submitSellerLoading && (
+                        <ArrowRight className="w-5 h-5 ml-1" />
+                      )}
                     </button>
                   </div>
 
@@ -2690,6 +2777,22 @@ Comprimento (opcional):
                         defaultValue="889"
                         className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono text-xs sm:text-sm"
                       />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ERRO DE PUBLICACAO: o anuncio NAO foi gravado */}
+              {submitSellerError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                  <div>
+                    <div>{submitSellerError}</div>
+                    <div className="text-[10px] font-medium text-red-700 mt-1">
+                      Nada foi publicado. Você pode tentar de novo sem perder o que já preencheu.
                     </div>
                   </div>
                 </div>

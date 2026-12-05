@@ -354,15 +354,32 @@ test('CÓDIGO: sem backend, a busca NÃO acontece (falha de configuração)', ()
   assert.match(semBackend, /não há backend configurado/);
 });
 
-test('CÓDIGO: abrir a ficha de busca NÃO exige login', () => {
+test('CÓDIGO: abrir a ficha de busca do COMPRADOR NÃO exige login', () => {
   // "Quero Comprar" na Home abre o modal. Nenhuma trava de sessão.
-  const bloco = trecho(app, 'const handleOpenWizard', 'const handleTenhoEssaMaquina');
-  assert.doesNotMatch(
-    bloco,
-    /sessao|sessão|logado|auth/i,
-    'abrir a ficha de busca ainda pede login'
+  //
+  // A trava que existe é do VENDEDOR ('sell'): publicar exige conta,
+  // porque quem publica precisa ser o DONO do anúncio no banco. O
+  // COMPRADOR continua entrando sem login (Tarefa 2) — o login dele
+  // é pedido no CONTATO, não na busca.
+  const bloco = semComentarios(
+    trecho(app, 'const handleOpenWizard', 'const handleTenhoEssaMaquina')
   );
-  assert.match(bloco, /setIsWizardOpen\(true\)/);
+  const guarda = bloco.indexOf("if (intent === 'sell' && !sessao) {");
+  assert.ok(guarda > -1, 'não achei a trava de sessão do vendedor');
+
+  // ANTES da trava não há nenhuma menção a sessão/login/auth: o
+  // caminho do comprador não pode ser barrado.
+  const antesDaGuarda = bloco.slice(0, guarda);
+  assert.doesNotMatch(
+    antesDaGuarda,
+    /sessao|sessão|logado|auth/i,
+    'abrir a ficha de busca do COMPRADOR ainda pede login'
+  );
+
+  // DEPOIS da trava, o modal abre para os dois caminhos.
+  const depoisDaGuarda = bloco.slice(guarda);
+  assert.match(depoisDaGuarda, /setWizardIntent\(intent\)/);
+  assert.match(depoisDaGuarda, /setIsWizardOpen\(true\)/);
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -483,4 +500,15 @@ function trecho(fonte: string, inicio: string, fim: string): string {
   const j = fonte.indexOf(fim, i + inicio.length);
   assert.ok(j > -1, `não achei o fim: ${fim}`);
   return fonte.slice(i, j);
+}
+
+/** Tira os comentários de linha (//) de um trecho. */
+function semComentarios(texto: string): string {
+  return texto
+    .split('\n')
+    .map((linha) => {
+      const i = linha.indexOf('//');
+      return i > -1 ? linha.slice(0, i) : linha;
+    })
+    .join('\n');
 }

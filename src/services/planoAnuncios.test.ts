@@ -475,9 +475,13 @@ test('CPF: o formulário aceita o CPF de teste do Dono', () => {
 
 test('CPF: a trava do "Publicar" é o contador de 5, não o CPF', () => {
   // Um CPF desconhecido conta 0 produtos — o botão fica habilitado.
+  // A REGEX foi afrouxada (a expectativa NÃO mudou): o botão
+  // carregando também desabilita, então a expressão agora é
+  // "loading OU (sem vídeo E contador em 5)". O que este teste
+  // garante é o que importa: a trava é o CONTADOR DE 5, e não o CPF.
   assert.match(
     wizard,
-    /disabled=\{!sellerVideoUrl\.trim\(\) && cpfProductsCount >= 5\}/
+    /disabled=\{[^}]*!sellerVideoUrl\.trim\(\) && cpfProductsCount >= 5[^}]*\}/
   );
   assert.match(wizard, /return clean === '12345678900' \? 2 : 0;/);
 });
