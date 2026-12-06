@@ -793,14 +793,11 @@ export default function App() {
     try {
       const data = localStorage.getItem('comprador_dados');
       if (data) return JSON.parse(data);
-      return {
-        nome: 'Carlos Mendes',
-        whatsapp: '(47) 99620-5669',
-        cidade: 'Joinville/SC',
-        maquina: 'Escavadeira CAT 320D',
-        valor: 520000,
-        formaPagamento: 'À vista'
-      };
+      // SEM COMPRADOR FICTICIO. Quando nao ha pedido salvo, nao ha
+      // comprador: antes o app inventava um ("Carlos Mendes",
+      // Joinville/SC) - o nome aparecia no feed e a cidade inventada
+      // contaminava a escada regional ("Nao achamos em Joinville/SC").
+      return null;
     } catch (e) {
       return null;
     }
@@ -1611,8 +1608,13 @@ export default function App() {
         // atômico com este return.
         const quantidade = contarResultadosDaBusca({
           preparacao,
-          locais: listings,
-          publicos: backend.publicos,
+          // A CONTAGEM CONTA O MESMO CONJUNTO QUE A TELA RENDERIZA:
+          // a uniao dos dois lados, SEM repetir o mesmo anuncio.
+          // Antes, o espelho local (localStorage) e a linha do banco
+          // contavam como DOIS anuncios - e a pessoa via "3 maquinas"
+          // com 2 cards na tela.
+          locais: listingsCombinados,
+          publicos: [],
           casarCategoria: (item, categoria) =>
             isItemInCategory(item as unknown as ListingItem, categoria),
           casarTermo: (termo, item) => termoCasaNoAnuncio(termo, item),
@@ -1674,8 +1676,10 @@ export default function App() {
     });
     const quantidadeSemGravar = contarResultadosDaBusca({
       preparacao: preparacaoSemGravar,
-      locais: listings,
-      publicos: backend.publicos,
+      // Mesma regra da contagem acima: o MESMO conjunto que a tela
+      // renderiza, sem contar duas vezes o mesmo anuncio.
+      locais: listingsCombinados,
+      publicos: [],
       casarCategoria: (item, categoria) =>
         isItemInCategory(item as unknown as ListingItem, categoria),
       casarTermo: (termo, item) => termoCasaNoAnuncio(termo, item),
@@ -2164,7 +2168,18 @@ export default function App() {
         // primeiro, os vizinhos depois, e o Brasil todo por último.
         // Anúncio sem UF identificável NÃO passa nos degraus
         // restritos: ele não é da região nem dos vizinhos.
-        if (!passaNoEscopoRegional(item, escopoRegional)) return false;
+        // A ESCADA REGIONAL SO VALE ENQUANTO A PESSOA NAO ESCOLHEU A
+        // GEOGRAFIA NA MAO. "Brasil todo" e uma ESCOLHA: quando ela
+        // existe, ela manda na vitrine e o escopo automatico sai da
+        // frente. Sem isto, o contador ("A Venda (3)") contava
+        // anuncios que o filtro geografico escondia - a pessoa via
+        // "3 maquinas" com a tela vazia.
+        if (
+          geoScopeFilter !== 'brasil_todo' &&
+          !passaNoEscopoRegional(item, escopoRegional)
+        ) {
+          return false;
+        }
 
         if (!escopoRegional && geoScopeFilter === 'so_sc') {
           // FILTRO DE GEOGRAFIA DO TOPO (PONTO 5):
@@ -2688,7 +2703,7 @@ export default function App() {
                 A busca começa na região da pessoa. Quando ela sobe um
                 degrau (vizinhos) ou dois (Brasil todo), a vitrine avisa
                 — e o motivo fica visível, não escondido. */}
-            {avisoDoEscopo(escopoRegional) && (
+            {avisoDoEscopo(escopoRegional) && filteredListings.length === 0 && (
               <div className="mb-4 flex items-start gap-3 rounded-2xl bg-orange-50 border border-orange-200 px-4 py-3 shadow-2xs">
                 <MapPin className="w-4 h-4 text-[#FF6B00] shrink-0 mt-0.5" />
                 <div className="min-w-0">
@@ -2800,45 +2815,6 @@ export default function App() {
                     <span>Ver Procuras Compatíveis</span>
                   </button>
                 </div>
-              </div>
-            )}
-
-            {/* BANNER ELOMATCH ATIVO (QUANDO O COMPRADOR ESTÁ CADASTRADO) */}
-            {compradorSalvo && (
-              <div className="mb-6 p-4 sm:p-5 rounded-[22px] bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 border-2 border-emerald-400 text-slate-900 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-in fade-in duration-300">
-                <div className="flex items-start sm:items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-2xl bg-[#00875A] text-white flex items-center justify-center shrink-0 shadow-sm">
-                    <Sparkles className="w-6 h-6 stroke-[2.5]" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap mb-0.5">
-                      <span className="text-[10px] font-black uppercase text-emerald-900 bg-emerald-200 px-2 py-0.5 rounded-full">
-                        Seu Pedido de Compra Registrado (100% Grátis)
-                      </span>
-                      <span className="text-xs font-bold text-emerald-800">
-                        ● EloMatch Ativo
-                      </span>
-                    </div>
-                    <h4 className="text-sm sm:text-base font-black text-emerald-950">
-                      Olá, {compradorSalvo.nome}! Encontramos máquinas compatíveis com seu pedido de {compradorSalvo.maquina}.
-                    </h4>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      Orçamento: <strong>R$ {typeof compradorSalvo.valor === 'number' ? compradorSalvo.valor.toLocaleString('pt-BR') : compradorSalvo.valor}</strong> · Cidade: {compradorSalvo.cidade} · O vídeo da máquina abaixo está liberado direto para você!
-                    </p>
-                  </div>
-                </div>
-
-                {/* CHECKPOINT 1: era um <a href="wa.me/..."> — abria o
-                    WhatsApp sem olhar o login. Agora é um botão que
-                    passa pela trava e retoma a ação depois do login. */}
-                <button
-                  type="button"
-                  onClick={handleWhatsAppDoBanner}
-                  className="px-4 py-3 rounded-xl bg-[#10B981] hover:bg-emerald-600 text-white font-black text-xs sm:text-sm shadow-md flex items-center justify-center gap-2 shrink-0 transition-transform active:scale-95 cursor-pointer text-center"
-                >
-                  <MessageSquare className="w-4 h-4 fill-white" />
-                  <span>Falar com Vendedor</span>
-                </button>
               </div>
             )}
 
@@ -3287,19 +3263,29 @@ export default function App() {
       />
 
       {/* PAINEL DE PRETENDENTES ESTILO TINDER */}
-      <PretendentesTinderPanel
-        isOpenAsModal={isPretendentesOpen}
-        onCloseModal={() => setIsPretendentesOpen(false)}
-        customTitle={`${sellerPanelInfo.count} compradores se encaixam no que você vende`}
-        pretendentes={sellerPanelInfo.leads}
-        onUnlockLead={handleUnlockLead}
-        onOpenChatWithBuyer={(buyerItem) => {
-          setIsPretendentesOpen(false);
-          if (buyerItem) {
-            handleStartChatForItem(buyerItem);
-          }
-        }}
-      />
+      {/* O PAINEL DE PRETENDENTES E SO MODAL.
+          O componente devolvia a versao INLINE antes do
+          if (isOpenAsModal) - entao os cards de comprador
+          ficavam no fim da tela de todo mundo, com o botao
+          o botao de DESBLOQUEAR (R$ 19,90) e telefones inventados.
+          Agora ele so existe quando alguem abre de verdade (o
+          painel do vendedor). */}
+      {isPretendentesOpen && (
+        <PretendentesTinderPanel
+          isOpenAsModal={isPretendentesOpen}
+          onCloseModal={() => setIsPretendentesOpen(false)}
+          customTitle={`${sellerPanelInfo.count} compradores se encaixam no que você vende`}
+          pretendentes={sellerPanelInfo.leads}
+          onUnlockLead={handleUnlockLead}
+          onOpenChatWithBuyer={(buyerItem) => {
+            setIsPretendentesOpen(false);
+            if (buyerItem) {
+              handleStartChatForItem(buyerItem);
+            }
+          }}
+        />
+      )}
+
 
       {/* MODAL OFICIAL ANTI-BLOQUEIO WHATSAPP (SOLUÇÃO DEFINITIVA) */}
       <AntiBloqueioWhatsAppModal

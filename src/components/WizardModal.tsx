@@ -200,6 +200,8 @@ export const WizardModal: React.FC<WizardModalProps> = ({
   const [sellerVideoUrl, setSellerVideoUrl] = useState<string>('');
   const [sellerIsPlayingVideo, setSellerIsPlayingVideo] = useState<boolean>(false);
   const [videoDuplicateError, setVideoDuplicateError] = useState<string>('');
+  // A cidade do vendedor precisa vir com a UF (ver handleSellerToCheckout).
+  const [sellerCityError, setSellerCityError] = useState<string>('');
   // Função de compressão 800px WebP para não quebrar links nem travar o sistema
   const compressImageToWebP = (file: File): Promise<string> => {
     return new Promise((resolve) => {
@@ -719,6 +721,19 @@ export const WizardModal: React.FC<WizardModalProps> = ({
   const handleSellerToCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    // A UF E OBRIGATORIA. Sem ela, o app nao sabe onde a maquina
+    // esta - e antes ele chutava 'SP', o que escondia a maquina da
+    // propria pessoa (o filtro padrao da vitrine e "So SC") e ainda
+    // dizia que a maquina era de Sao Paulo.
+    const { locationCity, locationState } = parsearCidadeUf(sellerCity);
+    if (!locationCity || !locationState) {
+      setSellerCityError(
+        'Escreva a cidade com o estado, no formato Cidade/UF (ex.: Araquari/SC). Sem o estado, a maquina nao aparece para quem procura.'
+      );
+      return;
+    }
+    setSellerCityError('');
+
     const hasVideo = !!sellerVideoUrl.trim();
 
     // TRAVA ANTI-MALANDRAGEM: Cada produto só pode ter 1 vídeo YouTube exclusivo
@@ -761,6 +776,14 @@ export const WizardModal: React.FC<WizardModalProps> = ({
     const parsedValor = parseFloat(sellerPrice.replace(/[^0-9]/g, '')) || 520000;
     const cleanCpf = (sellerCpf || '').replace(/\D/g, '') || 'default';
     const vidId = extractYouTubeId(sellerVideoUrl);
+
+    // A UF vem da cidade escrita como "Cidade/UF" (ex.: Araquari/SC).
+    // Sem UF, e null - NUNCA 'SP'. Gravar 'SP' num anuncio que nao e
+    // de SP era a pior falha possivel: o filtro padrao da vitrine e
+    // "So SC", entao a maquina da propria pessoa sumia da tela - e o
+    // app ainda dizia que ela era de Sao Paulo.
+    const { locationCity: locationCityDaCidade, locationState: locationStateDaCidade } =
+      parsearCidadeUf(sellerCity);
 
     const vendedorObj = {
       nome: sellerName,
@@ -805,8 +828,8 @@ export const WizardModal: React.FC<WizardModalProps> = ({
       year: parseInt(details.anoStr) || 2019,
       price: parsedValor,
       priceNegotiable: true,
-      locationState: sellerCity.includes('/') ? sellerCity.split('/')[1].trim() : 'SP',
-      locationCity: sellerCity.includes('/') ? sellerCity.split('/')[0].trim() : sellerCity,
+      locationState: locationStateDaCidade,
+      locationCity: locationCityDaCidade,
       description: `Disponível para venda: ${details.machineLabel}, ano ${details.anoStr}. Revisões em dia. ${
         pago
           ? 'Vídeo verificado disponível para compradores.'
@@ -2216,16 +2239,25 @@ Comprimento (opcional):
 
                     <div>
                       <label className="text-xs font-bold text-slate-800 block mb-1">
-                        Cidade*: <span className="text-red-500">*</span>
+                        Cidade e Estado*: <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="text"
                         required
                         value={sellerCity}
-                        onChange={(e) => setSellerCity(e.target.value)}
-                        placeholder="Paulínia/SP"
+                        onChange={(e) => {
+                          setSellerCity(e.target.value);
+                          setSellerCityError('');
+                        }}
+                        placeholder="ex: Araquari/SC"
                         className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm font-medium focus:border-amber-600 outline-none"
                       />
+                      {sellerCityError && (
+                        <div className="mt-2 p-3 rounded-xl bg-red-950 border border-red-500 text-red-200 text-xs font-bold flex items-start gap-2 shadow-md animate-in fade-in">
+                          <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                          <span className="leading-snug">{sellerCityError}</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="sm:col-span-2">

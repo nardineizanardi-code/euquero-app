@@ -148,19 +148,24 @@ test('APP: sem sessão, o contato REGISTRA o ID da máquina', () => {
   assert.ok(iAbre > iGuarda, 'o chat abre antes da guarda de sessão');
 });
 
-test('APP: o banner do EloMatch NÃO é mais um link que escapa do login', () => {
-  // Era um <a href="https://wa.me/...">: abria o WhatsApp direto,
-  // sem olhar se a pessoa estava logada.
-  const bloco = trecho(app, '{compradorSalvo && (', 'FEED VERTICAL ESTILO PERFIL');
+test('APP: o banner do EloMatch NÃO EXISTE MAIS (logo, não escapa do login)', () => {
+  // O banner foi REMOVIDO: ele mostrava um COMPRADOR FICTÍCIO
+  // ("Carlos Mendes") no feed do Comprador. Sem banner, não há link
+  // nem botão que escape do login — a garantia é mais forte que a
+  // original (antes ele era um botão com trava; agora ele não existe).
   assert.doesNotMatch(
-    bloco,
+    app,
+    /\{compradorSalvo && \(/,
+    'o banner do EloMatch voltou a ser renderizado'
+  );
+  // O link direto (wa.me) nao pode estar no JSX RENDERIZADO. O
+  // arquivo inteiro tem a mencao num COMENTARIO (o historico do
+  // botao), e comentario nao renderiza - por isso o recorte e do JSX.
+  const jsx = app.slice(app.indexOf('\n  return (\n'));
+  assert.doesNotMatch(
+    jsx,
     /href="https:\/\/wa\.me/,
     'o banner ainda escapa do login por um link direto'
-  );
-  assert.match(
-    bloco,
-    /onClick={handleWhatsAppDoBanner}/,
-    'o banner não passa pela trava'
   );
 });
 
