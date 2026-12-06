@@ -3,6 +3,7 @@ import { Header } from './components/Header';
 import { Hero } from './components/Hero';
 import { CategoryCarousel } from './components/CategoryCarousel';
 import { AdCard } from './components/AdCard';
+import { ordenarComDestaquePrimeiro } from './services/destaqueAnuncio';
 import { ItemDetailModal } from './components/ItemDetailModal';
 import { WizardModal } from './components/WizardModal';
 import { PushNotificationBanner, PushAlert } from './components/PushNotificationBanner';
@@ -420,7 +421,7 @@ export default function App() {
   // Search & Category Filters - Default para 'linha_amarela' conforme especificação
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('linha_amarela');
-  const [intentFilter, setIntentFilter] = useState<'all' | 'buy' | 'sell'>('all');
+  const [intentFilter, setIntentFilter] = useState<'all' | 'buy' | 'sell'>('sell');
 
   // O ALCANCE REGIONAL DA BUSCA (regra de negócio da Tarefa 1.3)
   //
@@ -2214,6 +2215,20 @@ export default function App() {
   // Informações do Card Preto "Painel do Vendedor" dinâmicas por categoria
   const activeChipConfig = CATEGORY_CHIPS.find((c) => c.id === selectedCategory) || CATEGORY_CHIPS[0];
 
+  /**
+   * A ORDEM DA GRADE: OS DESTAQUES PRIMEIRO.
+   *
+   * A grade nao repete a ordem do filtro: ela POE OS DESTAQUES NO TOPO.
+   * A ordem dentro de cada grupo e a mesma do filtro (que ja vem por
+   * proximidade) - a regra vive em ordenarComDestaquePrimeiro, e o
+   * card usa ehDestaque para pintar o selo. As duas respostas saem
+   * da MESMA fonte, entao nunca discordam.
+   */
+  const listagensDaGrade = useMemo(
+    () => ordenarComDestaquePrimeiro(filteredListings),
+    [filteredListings]
+  );
+
   const sellerPanelInfo = useMemo(() => {
     switch (selectedCategory) {
       case 'caminhao':
@@ -2351,7 +2366,7 @@ export default function App() {
     // intenção que ela tinha imposto junto (ela nasce em "À Venda").
     if (filtrosDaFicha) {
       setFiltrosDaFicha(null);
-      setIntentFilter('all');
+      setIntentFilter('sell');
     }
 
     if (!limpo) {
@@ -2576,8 +2591,12 @@ export default function App() {
           {/* Âncora de rolagem para o início do feed */}
           <div id="feed-container" className="h-2" />
 
-          {/* 3. FEED DE ANÚNCIOS ESTILO TINDER VERTICAL */}
-          <section className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 pb-12">
+          {/* 3. A VITRINE EM GRADE */}
+          {/* A largura foi aberta: com max-w-4xl, as 4 colunas do
+              computador ficavam com 200px cada e o titulo do anuncio
+              cortava no meio. A grade precisa de espaco para parecer
+              uma vitrine e nao uma tira. */}
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
             {/* Header com Contadores: Todos (14) / À Venda (8) / Compradores (6) */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-200">
               <div>
@@ -2593,24 +2612,15 @@ export default function App() {
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {filteredListings.length > 0
-                    ? `Mostrando: 1 de ${filteredListings.length} - ${getTinderCardLabel(filteredListings[0], 0, filteredListings.length).split(' - ')[1] || activeChipConfig.name}`
+                    ? `${filteredListings.length} ${filteredListings.length === 1 ? 'anuncio' : 'anuncios'} ${intentFilter === 'buy' ? 'de procura' : 'a venda'} em ${activeChipConfig.name}`
                     : 'Nenhum ativo nesta categoria.'}
                 </p>
               </div>
 
-              {/* Segmented control: Todos / À Venda / Compradores */}
+              {/* A HOME E O MARKETPLACE DE VENDA. As procuras ficam na
+                  aba "Procuras": elas continuam existindo (e o EloMatch
+                  continua vivo), mas nao ocupam a tela principal. */}
               <div className="flex items-center gap-1 p-1 bg-slate-200/80 rounded-xl w-fit shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIntentFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    intentFilter === 'all'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Todos ({categoryListings.length})
-                </button>
                 <button
                   type="button"
                   onClick={() => setIntentFilter('sell')}
@@ -2631,7 +2641,7 @@ export default function App() {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Compradores ({categoryListings.filter((i) => i.intent === 'buy').length})
+                  Procuras ({categoryListings.filter((i) => i.intent === 'buy').length})
                 </button>
               </div>
             </div>
@@ -2958,47 +2968,11 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              <div className="max-w-xl mx-auto space-y-10">
-                {filteredListings.map((item, index) => {
-                  const isFavorited = !!favorites[item.id];
-                  const hasNext = index + 1 < filteredListings.length;
-
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
+                {listagensDaGrade.map((item, index) => {
                   return (
-                    <article
-                      key={item.id}
-                      id={`card-slot-${index}`}
-                      className="relative scroll-mt-36 transition-all"
-                    >
-                      {/* BARRA SUPERIOR ESTILO STORY / PERFIL DE NAMORO (TINDER) */}
-                      <div className="bg-slate-900 text-white px-4 py-3 rounded-t-[24px] flex items-center justify-between border-b border-slate-800">
-                        {/* Barras de progresso estilo Tinder / Stories */}
-                        <div className="flex items-center gap-1.5 flex-1 max-w-[120px] sm:max-w-[180px]">
-                          {filteredListings.slice(0, 10).map((_, barIdx) => (
-                            <div
-                              key={barIdx}
-                              className={`h-1.5 rounded-full flex-1 transition-all ${
-                                barIdx === index
-                                  ? item.intent === 'buy'
-                                    ? 'bg-[#00A86B]'
-                                    : 'bg-[#FF6B00]'
-                                  : barIdx < index
-                                  ? 'bg-slate-500'
-                                  : 'bg-slate-800'
-                              }`}
-                            />
-                          ))}
-                        </div>
-
-                        {/* Indicador Numérico Exato: "1 de X - TRATOR...", "1 de X - SCANIA...", etc. */}
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs sm:text-sm font-black tracking-wide text-amber-400 font-mono bg-amber-400/10 px-2.5 py-1 rounded-lg border border-amber-400/25 shadow-xs">
-                            {getTinderCardLabel(item, index, filteredListings.length)}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* CARD OFICIAL DO ATIVO (COM BORDA 24PX, SEM FOTO FALSA NO COMPRO, COM FOTO REAL NO VENDO) */}
-                      <div className="shadow-lg rounded-b-[24px] overflow-hidden">
+                    <React.Fragment key={item.id}>
+                      <div id={`card-slot-${index}`} className="relative scroll-mt-36 min-w-0">
                         <AdCard
                           item={item}
                           onClick={(it) => setSelectedItemForDetail(sanitizePublicProduct(it))}
@@ -3009,70 +2983,23 @@ export default function App() {
                             setAntiBloqueioItem(it);
                             setIsAntiBloqueioOpen(true);
                           }}
+                          isFavorite={!!favorites[item.id]}
+                          onToggleFavorite={(it) => toggleFavorite(it.id)}
                         />
                       </div>
 
-                      {/* BARRA DE AÇÃO ESTILO TINDER (PULAR, PROPOSTA, FAVORITAR) */}
-                      <div className="mt-3 flex items-center justify-between gap-3 px-2">
-                        <button
-                          type="button"
-                          onClick={() => toggleFavorite(item.id)}
-                          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                            isFavorited
-                              ? 'bg-rose-50 border-rose-300 text-rose-600'
-                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          <Heart className={`w-4 h-4 ${isFavorited ? 'fill-rose-500 text-rose-500' : ''}`} />
-                          <span>{isFavorited ? 'Salvo' : 'Salvar'}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setSelectedItemForDetail(sanitizePublicProduct(item))}
-                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold cursor-pointer"
-                        >
-                          <Eye className="w-4 h-4 text-slate-500" />
-                          <span>Ver Ficha Técnica</span>
-                        </button>
-
-                        {hasNext && (
-                          <button
-                            type="button"
-                            onClick={() => handleScrollToNextCard(index)}
-                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer shadow-xs transition-transform active:scale-95"
-                          >
-                            <span>Próximo Ativo</span>
-                            <ChevronDown className="w-4 h-4 text-orange-400" />
-                          </button>
-                        )}
-                      </div>
-
-                      {/* GUIA VISUAL DE ROLAGEM VERTICAL INFINITA */}
-                      {hasNext ? (
-                        <div className="py-6 flex flex-col items-center justify-center text-slate-400 select-none">
-                          <div className="w-px h-6 bg-gradient-to-b from-slate-300 to-transparent" />
-                          <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider uppercase text-slate-400 mt-2 bg-slate-100 px-3 py-1 rounded-full border border-slate-200">
-                            <ChevronDown className="w-3.5 h-3.5 text-orange-500 animate-bounce" />
-                            <span>Arraste para cima para ver o próximo da mesma categoria</span>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="py-8 text-center text-slate-400 text-xs font-semibold">
-                          <span>✨ Você viu todos os {filteredListings.length} ativos desta categoria.</span>
-                        </div>
-                      )}
-
-                      {/* BANNER DE PROPAGANDA GOOGLE ADMOB ENTRE OS CARDS (A CADA 4 MÁQUINAS) - APENAS USUÁRIO GRÁTIS */}
+                      {/* O BANNER DE PROPAGANDA OCUPA A LINHA INTEIRA DA GRADE */}
                       {!isUserAdFreeState && (index + 1) % 4 === 0 && (
-                        <FeedAdMobBanner 
-                          bannerIndex={Math.floor(index / 4)}
-                          onAdClick={() => {
-                            // Registra métricas e atualiza estado
-                          }}
-                        />
+                        <div className="col-span-full">
+                          <FeedAdMobBanner
+                            bannerIndex={Math.floor(index / 4)}
+                            onAdClick={() => {
+                              // Registra metricas e atualiza estado
+                            }}
+                          />
+                        </div>
                       )}
-                    </article>
+                    </React.Fragment>
                   );
                 })}
               </div>
